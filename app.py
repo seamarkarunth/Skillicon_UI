@@ -7,9 +7,10 @@ import sqlite3
 import time
 import uuid
 
-from flask import Flask, abort, jsonify, request
+from flask import Flask, abort, jsonify, request, session
 
 app = Flask(__name__)
+app.secret_key = os.getenv("FLASK_SECRET_KEY", "")
 ACTIONS = {"ON", "OFF", "BLINK", "HALF_CW", "HALF_CCW", "CW", "CCW", "STOP"}
 
 
@@ -27,6 +28,9 @@ def database():
 
 
 def authorize(variable):
+    if variable == "BENCH_OPERATOR_KEY":
+        if session.get("operator_authenticated"):
+            return
     expected = os.getenv(variable, "")
     supplied = request.headers.get("Authorization", "")
     if not expected or not hmac.compare_digest(supplied.encode(), ("Bearer " + expected).encode()):
@@ -48,6 +52,18 @@ def disable_cache(response):
 @app.get("/")
 def dashboard():
     return DASHBOARD_HTML
+
+
+@app.post("/api/operator-login")
+def operator_login():
+    if not app.secret_key:
+        return jsonify(error="Server session key is not configured"), 503
+    expected = os.getenv("BENCH_OPERATOR_KEY", "")
+    supplied = payload().get("key", "")
+    if not expected or not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode(), expected.encode()):
+        abort(403)
+    session["operator_authenticated"] = True
+    return jsonify(ok=True)
 
 
 @app.route("/api/temperature", methods=["GET", "POST"])
@@ -127,7 +143,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 <main><h1>BenchLink</h1><section class="hero"><div class="bar"><h2>Thermocouple Temperature</h2><span id="fresh">Waiting for readings</span></div><div class="reading"><span id="temp">—</span> °C</div><canvas id="chart" aria-label="Recent temperature trend"></canvas><p id="stamp">No samples received</p></section>
 <div class="grid"><article><span class="icon" aria-hidden="true">☼</span><h2>LED control</h2><div class="actions"><button data-action="ON">On</button><button data-action="OFF">Off</button><button data-action="BLINK">Blink</button></div></article>
 <article><span class="icon" aria-hidden="true">⟳</span><h2>Stepper Motor</h2><div class="actions modes" role="group" aria-label="Motion mode"><button id="half" aria-pressed="true">180° step</button><button id="continuous" aria-pressed="false">Continuous</button></div><div class="actions"><button data-dir="CW">↻ Clockwise</button><button data-dir="CCW">↺ Anticlockwise</button><button class="stop" data-action="STOP">Stop</button></div></article></div>
-<details id="access"><summary>Operator access</summary><p><label>Operator key <input id="key" type="password" autocomplete="off"></label></p></details><p id="message" role="status"></p><p id="last"></p></main>
+<p id="message" role="status"></p><p id="last"></p></main>
 <script>
 const el=id=>document.getElementById(id);
 function theme(value){document.documentElement.dataset.theme=value;el('theme').textContent=value==='dark'?'Light mode':'Dark Mode';}
@@ -137,8 +153,11 @@ let continuous=false;
 function mode(value){continuous=value;el('half').setAttribute('aria-pressed',!value);el('continuous').setAttribute('aria-pressed',value)}
 el('half').onclick=()=>mode(false);el('continuous').onclick=()=>mode(true);
 async function send(action){
- if(!el('key').value){el('access').open=true;el('key').focus();el('message').textContent='Enter your operator key, then press the control again.';return}
- try{const r=await fetch('/api/commands',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+el('key').value},body:JSON.stringify({action})});el('message').textContent=r.ok?action+' queued for the bench.':r.status===403?'Operator key rejected.':'Command request failed.'}
+ try{let r=await fetch('/api/commands',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action})});
+ if(r.status===403){const key=prompt('Enter operator key to unlock controls');if(!key){el('message').textContent='Operator access was not unlocked.';return}
+ const login=await fetch('/api/operator-login',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({key})});if(!login.ok){el('message').textContent='Operator key rejected.';return}
+ r=await fetch('/api/commands',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action})})}
+ el('message').textContent=r.ok?action+' queued for the bench.':r.status===403?'Operator access required.':'Command request failed.'}
  catch{el('message').textContent='Server unreachable. Check the last command before retrying.'}
 }
 document.querySelectorAll('[data-action],[data-dir]').forEach(b=>b.onclick=()=>send(b.dataset.action||((continuous?'':'HALF_')+b.dataset.dir)));
@@ -154,6 +173,3 @@ async function refresh(){try{const r=await fetch('/api/bench');if(!r.ok)throw Er
  el('stamp').textContent=latest?'Last sample '+new Date(latest.stamp).toLocaleTimeString()+' · '+rows.length+' recent samples':'No samples received';
  el('last').textContent=data.last?'Latest command · '+data.last.action+' · '+data.last.status:'';
  }catch{el('fresh').textContent='Server unavailable'}finally{setTimeout(refresh,2000)}}
-refresh();
-</script></body></html>
-"""
