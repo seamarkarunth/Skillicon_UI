@@ -436,9 +436,8 @@ DASHBOARD_HTML = r"""<!doctype html>
 
 <body>
   <header>
-    <div class="brand" aria-label="Skillicon Technologies">
-      Skillicon<br>Technologies
-    </div>
+    <div class="logo" role = "img" aria-label="Skillicon Technologies">
+        </div>
     <button id="theme" type="button">Dark mode</button>
   </header>
 
