@@ -1,67 +1,3 @@
-from contextlib import contextmanager
-from datetime import datetime, timezone
-import math
-import os
-import sqlite3
-import time
-import uuid
-
-from flask import Flask, abort, jsonify, request
-
-app = Flask(__name__)
-ACTIONS = {"HALF_CW", "HALF_CCW", "CW", "CCW", "STOP"}
-
-led_mode = "OFF"
-LED_MODES = {"ON", "OFF", "BLINK"}
-
-@contextmanager
-def database():
-    db = sqlite3.connect(os.getenv("BENCH_DB", "/tmp/benchlink.sqlite"), timeout=5)
-    db.row_factory = sqlite3.Row
-    try:
-        with db:
-            db.execute("CREATE TABLE IF NOT EXISTS samples (value REAL, stamp TEXT)")
-            db.execute("CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, action TEXT, created REAL, status TEXT)")
-            yield db
-    finally:
-        db.close()
-
-
-def payload():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-    
-
-@app.route("/api/state", methods=["GET", "POST"])
-def state():
-    global led_mode
-
-    # ESP32 uses GET to read the current mode.
-    if request.method == "GET":
-        return jsonify(mode=led_mode)
-
-    # Dashboard uses POST to change the mode.
-    mode = payload().get("mode")
-    if not isinstance(mode, str) or mode not in LED_MODES:
-        return jsonify(error="mode must be ON, OFF, or BLINK"), 400
-
-    led_mode = mode
-    return jsonify(mode=led_mode)
-
-@app.after_request
-def disable_cache(response):
-    if request.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@app.get("/")
-def dashboard():
-    return DASHBOARD_HTML
-
-
-@app.route("/api/temperature", methods=["GET", "POST"])
-def temperature():
     with database() as db:
         if request.method == "POST":
             try:
@@ -134,16 +70,13 @@ DASHBOARD_HTML = r"""<!doctype html>
 </style></head><body><header><div class="logo" role="img" aria-label="Skillicon Technologies"></div><button id="theme"></button></header>
 <main><h1>Skillicon Nexus</h1> <p class="tagline">Monitor. Control. Connect.</p><section class="hero"><div class="bar"><h2>Thermocouple Temperature</h2><span id="fresh">Waiting for readings</span></div><div class="reading"><span id="temp">—</span> °C</div><canvas id="chart" aria-label="Recent temperature trend"></canvas><p id="stamp">No samples received</p></section>
 <div class="grid"><article><span class="icon" aria-hidden="true">☼</span><h2>LED Control</h2><div class="actions"><button data-action="ON">ON</button><button data-action="OFF">OFF</button><button data-action="BLINK">BLINK</button></div></article>
-<article><span class="icon" aria-hidden="true">⟳</span><h2>Stepper Motor</h2><div class="actions modes" role="group" aria-label="Motion mode"><button id="half" aria-pressed="true">180° step</button><button id="continuous" aria-pressed="false">Continuous</button></div><div class="actions"><button data-dir="CW">↻ Clockwise</button><button data-dir="CCW">↺ Anticlockwise</button><button class="stop" data-action="STOP">Stop</button></div></article></div>
+<article><span class="icon" aria-hidden="true">⟳</span><h2>Stepper Motor</h2><div class="actions"><button data-dir="CW">↻ Clockwise</button><button data-dir="CCW">↺ Anticlockwise</button><button class="stop" data-action="STOP">Stop</button></div></article></div>
 <p id="message" role="status"></p><p id="last"></p></main>
 <script>
 const el=id=>document.getElementById(id);
 function theme(value){document.documentElement.dataset.theme=value;el('theme').textContent=value==='dark'?'Light mode':'Dark mode';}
 theme(localStorage.getItem('theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
 el('theme').onclick=()=>{const value=document.documentElement.dataset.theme==='dark'?'light':'dark';theme(value);localStorage.setItem('theme',value)};
-let continuous=false;
-function mode(value){continuous=value;el('half').setAttribute('aria-pressed',!value);el('continuous').setAttribute('aria-pressed',value)}
-el('half').onclick=()=>mode(false);el('continuous').onclick=()=>mode(true);
 
 async function send(action) {
   const isLed = ["ON", "OFF", "BLINK"].includes(action);
@@ -165,7 +98,7 @@ async function send(action) {
   }
 }
 
-document.querySelectorAll('[data-action],[data-dir]').forEach(b=>b.onclick=()=>send(b.dataset.action||((continuous?'':'HALF_')+b.dataset.dir)));
+document.querySelectorAll('[data-action],[data-dir]').forEach(b=>b.onclick=()=>send(b.dataset.action||b.dataset.dir));
 function plot(rows){
  const canvas=el('chart'), w=canvas.width=Math.max(1,canvas.clientWidth*2), h=canvas.height=130, ctx=canvas.getContext('2d');
  if(!rows.length)return;
