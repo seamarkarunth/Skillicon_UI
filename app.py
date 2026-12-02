@@ -61,7 +61,8 @@ def dashboard():
 
 
 @app.route("/api/temperature", methods=["GET", "POST"])
-def temperature(): with database() as db:
+def temperature():
+    with database() as db:
         if request.method == "POST":
             try:
                 value = float(payload()["temperature_c"])
