@@ -114,7 +114,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 
 </style></head><body><header><div class="logo" role="img" aria-label="Skillicon Technologies"></div><button id="theme"></button></header>
 <main><h1>Skillicon Nexus</h1> <p class="tagline">Monitor. Control. Connect.</p><section class="hero"><div class="bar"><h2>Thermocouple Temperature</h2><span id="fresh">Waiting For Readings</span></div><div class="reading"><span id="temp">—</span> °C</div><canvas id="chart" aria-label="Recent temperature trend"></canvas><p id="stamp">No samples received</p></section>
-<div class="grid"><article><span class="icon" aria-hidden="true">☼</span><h2>LED Control</h2><div class="actions"><button data-action="ON">On</button><button data-action="OFF">Off</button><button data-action="BLINK">Blink</button></div></article>
+<div class="grid"><article><span class="icon" aria-hidden="true">☼</span><h2>LED Control</h2><div class="actions"><button data-action="ON">ON</button><button data-action="OFF">OFF</button><button data-action="BLINK">BLINK</button></div></article>
 <article><span class="icon" aria-hidden="true">⟳</span><h2>Stepper Motor</h2><div class="actions modes" role="group" aria-label="Motion mode"><button id="half" aria-pressed="true">180° step</button><button id="continuous" aria-pressed="false">Continuous</button></div><div class="actions"><button data-dir="CW">↻ Clockwise</button><button data-dir="CCW">↺ Anticlockwise</button><button class="stop" data-action="STOP">Stop</button></div></article></div>
 <p id="message" role="status"></p><p id="last"></p></main>
 <script>
