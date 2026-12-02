@@ -9,8 +9,10 @@ import uuid
 from flask import Flask, abort, jsonify, request
 
 app = Flask(__name__)
-ACTIONS = {"ON", "OFF", "BLINK", "HALF_CW", "HALF_CCW", "CW", "CCW", "STOP"}
+ACTIONS = {"HALF_CW", "HALF_CCW", "CW", "CCW", "STOP"}
 
+led_mode = "OFF"
+LED_MODES = {"ON", "OFF", "BLINK"}
 
 @contextmanager
 def database():
@@ -28,6 +30,23 @@ def database():
 def payload():
     data = request.get_json(silent=True)
     return data if isinstance(data, dict) else {}
+    
+
+@app.route("/api/state", methods=["GET", "POST"])
+def state():
+    global led_mode
+
+    # ESP32 uses GET to read the current mode.
+    if request.method == "GET":
+        return jsonify(mode=led_mode)
+
+    # Dashboard uses POST to change the mode.
+    mode = payload().get("mode")
+    if not isinstance(mode, str) or mode not in LED_MODES:
+        return jsonify(error="mode must be ON, OFF, or BLINK"), 400
+
+    led_mode = mode
+    return jsonify(mode=led_mode)
 
 @app.after_request
 def disable_cache(response):
@@ -125,10 +144,27 @@ el('theme').onclick=()=>{const value=document.documentElement.dataset.theme==='d
 let continuous=false;
 function mode(value){continuous=value;el('half').setAttribute('aria-pressed',!value);el('continuous').setAttribute('aria-pressed',value)}
 el('half').onclick=()=>mode(false);el('continuous').onclick=()=>mode(true);
-async function send(action){
- try{const r=await fetch('/api/commands',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});el('message').textContent=r.ok?action+' queued for the bench.':'Command request failed.'}
- catch{el('message').textContent='Server unreachable. Check the last command before retrying.'}
+
+async function send(action) {
+  const isLed = ["ON", "OFF", "BLINK"].includes(action);
+  const url = isLed ? "/api/state" : "/api/commands";
+  const body = isLed ? { mode: action } : { action: action };
+
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+
+    el("message").textContent = response.ok
+      ? (isLed ? action + " mode set." : action + " queued for the bench.")
+      : "Command request failed.";
+  } catch {
+    el("message").textContent = "Server unreachable.";
+  }
 }
+
 document.querySelectorAll('[data-action],[data-dir]').forEach(b=>b.onclick=()=>send(b.dataset.action||((continuous?'':'HALF_')+b.dataset.dir)));
 function plot(rows){
  const canvas=el('chart'), w=canvas.width=Math.max(1,canvas.clientWidth*2), h=canvas.height=130, ctx=canvas.getContext('2d');
@@ -137,6 +173,7 @@ function plot(rows){
  ctx.strokeStyle='#ffcf64';ctx.lineWidth=4;ctx.beginPath();
  values.forEach((v,i)=>{const x=3+i*(w-6)/Math.max(1,values.length-1),y=hi===lo?h/2:8+(hi-v)*(h-16)/(hi-lo);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);if(values.length===1)ctx.lineTo(x+3,y)});ctx.stroke()
 }
+
 async function refresh(){try{const r=await fetch('/api/bench');if(!r.ok)throw Error();const data=await r.json(), rows=data.samples, latest=rows.at(-1);plot(rows);
  el('temp').textContent=latest?latest.value.toFixed(2):'—';el('fresh').textContent=latest?(Date.now()-Date.parse(latest.stamp)<30000?'Receiving data':'Reading is stale'):'Waiting for readings';
  el('stamp').textContent=latest?'Last sample '+new Date(latest.stamp).toLocaleTimeString()+' · '+rows.length+' recent samples':'No samples received';
