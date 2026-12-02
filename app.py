@@ -1,4 +1,67 @@
-    with database() as db:
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import math
+import os
+import sqlite3
+import time
+import uuid
+
+from flask import Flask, abort, jsonify, request
+
+app = Flask(__name__)
+ACTIONS = {"CW", "CCW", "STOP"}
+
+led_mode = "OFF"
+LED_MODES = {"ON", "OFF", "BLINK"}
+
+@contextmanager
+def database():
+    db = sqlite3.connect(os.getenv("BENCH_DB", "/tmp/benchlink.sqlite"), timeout=5)
+    db.row_factory = sqlite3.Row
+    try:
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS samples (value REAL, stamp TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, action TEXT, created REAL, status TEXT)")
+            yield db
+    finally:
+        db.close()
+
+
+def payload():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+    
+
+@app.route("/api/state", methods=["GET", "POST"])
+def state():
+    global led_mode
+
+    # ESP32 uses GET to read the current mode.
+    if request.method == "GET":
+        return jsonify(mode=led_mode)
+
+    # Dashboard uses POST to change the mode.
+    mode = payload().get("mode")
+    if not isinstance(mode, str) or mode not in LED_MODES:
+        return jsonify(error="mode must be ON, OFF, or BLINK"), 400
+
+    led_mode = mode
+    return jsonify(mode=led_mode)
+
+@app.after_request
+def disable_cache(response):
+    if request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/")
+def dashboard():
+    return DASHBOARD_HTML
+
+
+@app.route("/api/temperature", methods=["GET", "POST"])
+def temperature(): with database() as db:
         if request.method == "POST":
             try:
                 value = float(payload()["temperature_c"])
