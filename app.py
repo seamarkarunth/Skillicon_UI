@@ -1,3 +1,35 @@
+
+rom contextlib import contextmanager
+from datetime import datetime, timezone
+import math
+import os
+import sqlite3
+import time
+import uuid
+
+from flask import Flask, abort, jsonify, request
+
+app = Flask(__name__)
+ACTIONS = {"ON", "OFF", "BLINK", "HALF_CW", "HALF_CCW", "CW", "CCW", "STOP"}
+
+
+@contextmanager
+def database():
+    db = sqlite3.connect(os.getenv("BENCH_DB", "/tmp/benchlink.sqlite"), timeout=5)
+    db.row_factory = sqlite3.Row
+    try:
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS samples (value REAL, stamp TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, action TEXT, created REAL, status TEXT)")
+            yield db
+    finally:
+        db.close()
+
+
+def payload():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
 @app.after_request
 def disable_cache(response):
     if request.path.startswith("/api/"):
