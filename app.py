@@ -3,13 +3,13 @@ from datetime import datetime, timezone
 import math
 import os
 import sqlite3
-import time
-import uuid
 
-from flask import Flask, abort, jsonify, request
+from flask import Flask, jsonify, request
 
 app = Flask(__name__)
-ACTIONS = {"CW", "CCW", "STOP"}
+# Demo state: use one server worker; resets on restart.
+motor_direction = "STOP"
+MOTOR_DIRECTIONS = {"CW", "CCW", "STOP"}
 
 led_mode = "OFF"
 LED_MODES = {"ON", "OFF", "BLINK"}
@@ -21,7 +21,6 @@ def database():
     try:
         with db:
             db.execute("CREATE TABLE IF NOT EXISTS samples (value REAL, stamp TEXT)")
-            db.execute("CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, action TEXT, created REAL, status TEXT)")
             yield db
     finally:
         db.close()
@@ -78,50 +77,25 @@ def temperature():
         return jsonify(temperature_c=row["value"] if row else None, received_at=row["stamp"] if row else None)
 
 
-def expire(db):
-    db.execute("UPDATE commands SET status='expired' WHERE status='queued' AND created < ?", (time.time()-30,))
-
-
 @app.get("/api/bench")
 def bench():
     with database() as db:
-        expire(db)
         samples = [dict(r) for r in db.execute("SELECT * FROM samples ORDER BY rowid")]
-        last = db.execute("SELECT action,status FROM commands ORDER BY rowid DESC LIMIT 1").fetchone()
-        return jsonify(samples=samples, last=dict(last) if last else None)
+    return jsonify(samples=samples, direction=motor_direction)
 
 
-@app.post("/api/commands")
-def submit():
-    action = payload().get("action")
-    if not isinstance(action, str) or action not in ACTIONS:
-        abort(400)
-    with database() as db:
-        expire(db)
-        if action == "STOP":
-            db.execute("UPDATE commands SET status='cancelled' WHERE status='queued' AND action IN ('HALF_CW','HALF_CCW','CW','CCW','STOP')")
-        db.execute("INSERT INTO commands VALUES (?,?,?,'queued')", (uuid.uuid4().hex, action, time.time()))
-        db.execute("DELETE FROM commands WHERE status!='queued' AND rowid NOT IN (SELECT rowid FROM commands ORDER BY rowid DESC LIMIT 100)")
-    return jsonify(ok=True), 201
-
-
-@app.get("/api/device/next")
-def next_command():
-    with database() as db:
-        expire(db)
-        row = db.execute("SELECT id,action FROM commands WHERE status='queued' ORDER BY (action='STOP') DESC,rowid LIMIT 1").fetchone()
-        return jsonify(command=dict(row) if row else None)
-
-
-@app.post("/api/device/ack")
-def acknowledge():
-    command_id = payload().get("id")
-    if not isinstance(command_id, str):
-        abort(400)
-    with database() as db:
-        db.execute("UPDATE commands SET status='acknowledged' WHERE id=? AND status='queued'", (command_id,))
-    return jsonify(ok=True)
-
+@app.route("/api/command", methods=["GET", "POST"])
+def motor_command():
+    global motor_direction
+    if request.method == "POST":
+        direction = payload().get("direction")
+        if not isinstance(direction, str):
+            return jsonify(error="Use CW, CCW, or STOP"), 400
+        direction = direction.strip().upper()
+        if direction not in MOTOR_DIRECTIONS:
+            return jsonify(error="Use CW, CCW, or STOP"), 400
+        motor_direction = direction
+    return jsonify(direction=motor_direction)
 
 
 DASHBOARD_HTML = r"""<!doctype html>
@@ -144,8 +118,8 @@ el('theme').onclick=()=>{const value=document.documentElement.dataset.theme==='d
 
 async function send(action) {
   const isLed = ["ON", "OFF", "BLINK"].includes(action);
-  const url = isLed ? "/api/state" : "/api/commands";
-  const body = isLed ? { mode: action } : { action: action };
+  const url = isLed ? "/api/state" : "/api/command";
+  const body = isLed ? { mode: action } : { direction: action };
 
   try {
     const response = await fetch(url, {
@@ -155,7 +129,7 @@ async function send(action) {
     });
 
     el("message").textContent = response.ok
-      ? (isLed ? action + " mode set." : action + " queued for the bench.")
+      ? (isLed ? action + " mode set." : action + " direction requested.")
       : "Command request failed.";
   } catch {
     el("message").textContent = "Server unreachable.";
@@ -174,8 +148,11 @@ function plot(rows){
 async function refresh(){try{const r=await fetch('/api/bench');if(!r.ok)throw Error();const data=await r.json(), rows=data.samples, latest=rows.at(-1);plot(rows);
  el('temp').textContent=latest?latest.value.toFixed(2):'—';el('fresh').textContent=latest?(Date.now()-Date.parse(latest.stamp)<30000?'Receiving data':'Reading is stale'):'Waiting for readings';
  el('stamp').textContent=latest?'Last sample '+new Date(latest.stamp).toLocaleTimeString()+' · '+rows.length+' recent samples':'No samples received';
- el('last').textContent=data.last?'Latest command · '+data.last.action+' · '+data.last.status:'';
+ el('last').textContent='Requested motor direction · '+data.direction;
  }catch{el('fresh').textContent='Server unavailable'}finally{setTimeout(refresh,2000)}}
 refresh();
 </script></body></html>
 """
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "10000")))
